@@ -706,9 +706,87 @@ public partial class MainWindow : Window
     }
 
     /// <summary>
+    /// The rows the app is currently editing, so a click (or a selection) on
+    /// one of them can move the app's cursor there.
+    /// Soft-wrapped lines (PSReadLine single-line input) are joined by
+    /// <see cref="TerminalLine.WrappedFromPrevious"/>. Multi-line input in a
+    /// prompt_toolkit program (Hermes) is rendered with hard line breaks, so
+    /// those lines are NOT marked wrapped; they are recognised as a
+    /// contiguous non-empty block around the cursor row. The walk is capped
+    /// (8 lines) and stops at the first empty line so old output above the
+    /// input cannot be pulled in.
+    /// </summary>
+    private (int Min, int Max) GetInputRowRange(TerminalSnapshot snapshot, int cursorRow)
+    {
+        const int maxLines = 8;
+        var minRow = cursorRow;
+        while (minRow > 0 && minRow < snapshot.Lines.Count && cursorRow - minRow + 1 < maxLines)
+        {
+            if (snapshot.Lines[minRow].WrappedFromPrevious)
+            {
+                minRow--;
+            }
+            else if (TerminalTextBox.GetLineTextLength(minRow - 1) > 0)
+            {
+                minRow--;
+            }
+            else
+            {
+                break;
+            }
+        }
+
+        var maxRow = cursorRow;
+        while (maxRow < snapshot.Lines.Count - 1 && maxRow - minRow + 1 < maxLines)
+        {
+            if (snapshot.Lines[maxRow + 1].WrappedFromPrevious)
+            {
+                maxRow++;
+            }
+            else if (TerminalTextBox.GetLineTextLength(maxRow + 1) > 0)
+            {
+                maxRow++;
+            }
+            else
+            {
+                break;
+            }
+        }
+
+        return (minRow, maxRow);
+    }
+
+    /// <summary>
+    /// Logical character offset of <paramref name="column"/> (a grid column)
+    /// on <paramref name="row"/> inside the input that starts at
+    /// <paramref name="minRow"/>. Soft-wrapped lines join directly; a hard
+    /// line break contributes one newline character, as in the app's buffer.
+    /// Grid columns and character offsets coincide for the single-cell text
+    /// this input holds (Latin/Persian); wide characters are clamped.
+    /// </summary>
+    private int GetInputOffset(TerminalSnapshot snapshot, int minRow, int row, int column)
+    {
+        var offset = 0;
+        for (var r = minRow; r < row; r++)
+        {
+            offset += TerminalTextBox.GetLineTextLength(r);
+            if (!snapshot.Lines[r + 1].WrappedFromPrevious)
+                offset += 1;
+        }
+
+        var lineLen = TerminalTextBox.GetLineTextLength(row);
+        offset += Math.Clamp(column, 0, lineLen);
+        return offset;
+    }
+
+    /// <summary>
     /// Clicking on the prompt walks the shell cursor to the clicked cell with
     /// arrow keys. Every key goes out in a single write: thousands of separate
     /// flushed 8-byte writes used to freeze the UI for seconds.
+    /// For a multi-line input the distance is counted in buffer characters
+    /// (see <see cref="GetInputOffset"/>), not in grid cells: a flat
+    /// <c>row * columns + column</c> index counts the empty cells of a
+    /// half-filled line and would overshoot the target.
     /// </summary>
     private void MovePromptCursorToCell(TerminalSnapshot snapshot, int column, int row)
     {
@@ -721,13 +799,7 @@ public partial class MainWindow : Window
         if (cursorRow < 0 || cursorRow >= snapshot.Lines.Count)
             return;
 
-        var minInputRow = cursorRow;
-        while (minInputRow > 0 && minInputRow < snapshot.Lines.Count && snapshot.Lines[minInputRow].WrappedFromPrevious)
-            minInputRow--;
-
-        var maxInputRow = cursorRow;
-        while (maxInputRow < snapshot.Lines.Count - 1 && snapshot.Lines[maxInputRow + 1].WrappedFromPrevious)
-            maxInputRow++;
+        var (minInputRow, maxInputRow) = GetInputRowRange(snapshot, cursorRow);
 
         // row is 1-based and viewport relative; snapshot.CursorRow is absolute.
         var clickRow = (row - 1) + snapshot.ScrollbackCount;
@@ -750,9 +822,8 @@ public partial class MainWindow : Window
         if (clickCol > maxCol)
             clickCol = maxCol;
 
-        var columns = GetColumns();
-        var clickIndex = clickRow * columns + clickCol;
-        var cursorIndex = cursorRow * columns + cursorCol;
+        var clickIndex = GetInputOffset(snapshot, minInputRow, clickRow, clickCol);
+        var cursorIndex = GetInputOffset(snapshot, minInputRow, cursorRow, cursorCol);
         var difference = clickIndex - cursorIndex;
 
         if (difference == 0 || Math.Abs(difference) >= 2000)
@@ -774,17 +845,10 @@ public partial class MainWindow : Window
 
         if (snapshot.Modes.AlternateScreen)
             return true;
-        var columns = GetColumns();
         var cursorRow = snapshot.CursorRow;
         var cursorCol = snapshot.CursorColumn;
 
-        var minInputRow = cursorRow;
-        while (minInputRow > 0 && snapshot.Lines[minInputRow].WrappedFromPrevious)
-            minInputRow--;
-
-        var maxInputRow = cursorRow;
-        while (maxInputRow < snapshot.Lines.Count - 1 && snapshot.Lines[maxInputRow + 1].WrappedFromPrevious)
-            maxInputRow++;
+        var (minInputRow, maxInputRow) = GetInputRowRange(snapshot, cursorRow);
 
         if (end.Row < minInputRow || start.Row > maxInputRow)
             return true;
@@ -801,15 +865,18 @@ public partial class MainWindow : Window
         var startCol = TerminalTextBox.GetLogicalColumnFromOffset(effectiveStartRow, startOffset);
         var endCol = TerminalTextBox.GetLogicalColumnFromOffset(effectiveEndRow, endOffset);
 
-        var startIndex = effectiveStartRow * columns + startCol;
-        var endIndex = effectiveEndRow * columns + endCol;
-        var cursorIndex = cursorRow * columns + cursorCol;
+        // Buffer-character offsets, not grid cells: a flat row * columns
+        // index overcounts the empty cells of a half-filled multi-line
+        // input and would delete (and move) too far.
+        var startIndex = GetInputOffset(snapshot, minInputRow, effectiveStartRow, startCol);
+        var endIndex = GetInputOffset(snapshot, minInputRow, effectiveEndRow, endCol);
+        var cursorIndex = GetInputOffset(snapshot, minInputRow, cursorRow, cursorCol);
 
         if (startIndex > endIndex)
             (startIndex, endIndex) = (endIndex, startIndex);
 
         var promptEndCol = GetPromptEndColumn(snapshot, minInputRow);
-        var promptIndex = minInputRow * columns + promptEndCol;
+        var promptIndex = GetInputOffset(snapshot, minInputRow, minInputRow, promptEndCol);
 
         if (startIndex < promptIndex)
             startIndex = promptIndex;
