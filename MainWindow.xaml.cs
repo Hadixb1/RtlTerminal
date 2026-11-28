@@ -692,13 +692,14 @@ public partial class MainWindow : Window
 
     private static string GetArrowSequence(bool left, bool applicationCursorKeys)
     {
-        if (ConPtySession.SupportsWin32InputMode)
-        {
-            return left
-                ? "\x1b[37;75;0;1;0;1_\x1b[37;75;0;0;0;1_"
-                : "\x1b[39;77;0;1;0;1_\x1b[39;77;0;0;0;1_";
-        }
-
+        // v1.0.38 sent Win32-input-mode sequences on Windows 11, but the
+        // ConPTY session never enables Win32 input mode (neither RtlTerminal
+        // nor PSReadLine sets it), so conhost drops them and the shell cursor
+        // never moves — clicking mid-sentence did nothing. Physical arrow
+        // keys send plain VT sequences and work, so click-to-cursor and
+        // DeleteSelection send exactly the same. The "[D" leak v1.0.38 also
+        // fixed stays fixed by the input-bounds restriction in
+        // MovePromptCursorToCell, not by the Win32 sequences.
         return left
             ? (applicationCursorKeys ? "\x1bOD" : "\x1b[D")
             : (applicationCursorKeys ? "\x1bOC" : "\x1b[C");
