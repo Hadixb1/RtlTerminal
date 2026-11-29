@@ -66,6 +66,10 @@ private const int PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE = 0x00020016;
 
 
 
+    private const uint PSEUDOCONSOLE_WIN32_INPUT_MODE = 0x02;
+    public static bool SupportsWin32InputMode { get; } =
+        Environment.OSVersion.Version.Build >= 22000;
+
     public ConPtySession(short columns, short rows)
 
     {
@@ -84,7 +88,17 @@ private const int PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE = 0x00020016;
 
 
 
-        var hr = CreatePseudoConsole(new COORD(columns, rows), inputReadSide, outputWriteSide, 0, out _pseudoConsole);
+        uint flags = 0;
+        if (SupportsWin32InputMode)
+        {
+            flags |= PSEUDOCONSOLE_WIN32_INPUT_MODE;
+        }
+
+        var hr = CreatePseudoConsole(new COORD(columns, rows), inputReadSide, outputWriteSide, flags, out _pseudoConsole);
+        if (hr != 0 && flags != 0)
+        {
+            hr = CreatePseudoConsole(new COORD(columns, rows), inputReadSide, outputWriteSide, 0, out _pseudoConsole);
+        }
 
 
 
@@ -238,6 +252,10 @@ private const int PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE = 0x00020016;
 
     /// <summary>
     /// Writes keyboard input to the child.
+    /// When <paramref name="translateQuestionMark"/> is true and Win32 input mode is enabled,
+    /// lone '?' and '؟' keystrokes are sent as win32-input-mode key records.
+    /// ConPTY translates them directly into KEY_EVENT_RECORDs with bKeyDown=true in CONIN$,
+    /// bypassing conhost's layout-dependent Alt-Numpad synthesis which prompt_toolkit drops.
     /// </summary>
     public void Write(string text, bool translateQuestionMark = true)
     {
@@ -245,6 +263,18 @@ private const int PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE = 0x00020016;
         {
             InputDebug.Log($"WRITE DROPPED (disposed) {InputDebug.CodePoints(text)}");
             return;
+        }
+
+        if (translateQuestionMark && SupportsWin32InputMode && text.Length == 1)
+        {
+            if (text[0] == '?')
+            {
+                text = "\x1b[191;53;63;1;16;1_\x1b[191;53;63;0;16;1_";
+            }
+            else if (text[0] == '\u061f')
+            {
+                text = "\x1b[191;53;1567;1;16;1_\x1b[191;53;1567;0;16;1_";
+            }
         }
 
         var bytes = Encoding.UTF8.GetBytes(text);
