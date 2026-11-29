@@ -808,7 +808,10 @@ public sealed class TerminalView : ContentControl
             formatted = new FormattedText(glyph.Text, CultureInfo.CurrentCulture,
                 glyph.Rtl ? FlowDirection.RightToLeft : FlowDirection.LeftToRight,
                 new Typeface(glyph.Text.EnumerateRunes().Any(rune => rune.Value >= 0x1f000)
-                    ? new FontFamily("Segoe UI Emoji") : FontFamily, glyph.Style.Italic ? FontStyles.Italic : FontStyle,
+                    ? new FontFamily("Segoe UI Emoji")
+                    : glyph.Text.EnumerateRunes().Any(rune => rune.Value is >= 0x0600 and <= 0x06ff)
+                        ? new FontFamily("Segoe UI")
+                        : FontFamily, glyph.Style.Italic ? FontStyles.Italic : FontStyle,
                     glyph.Style.Bold ? FontWeights.Bold : FontWeight, FontStretch), FontSize,
                 BrushFor(Colors(glyph.Style).Foreground), VisualTreeHelper.GetDpi(this).PixelsPerDip);
             for (var index = 0; index < glyph.Text.Length;)

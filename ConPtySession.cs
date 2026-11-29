@@ -373,7 +373,10 @@ private const int PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE = 0x00020016;
     private bool TryWriteKeyChar(char character)
     {
         if (!EnterChildConsole())
+        {
+            InputDebug.Log($"WRITEKEYCHAR attach failed {InputDebug.CodePoints(character.ToString())}");
             return false;
+        }
 
         try
         {
