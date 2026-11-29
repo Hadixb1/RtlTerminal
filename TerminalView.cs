@@ -806,7 +806,7 @@ public sealed class TerminalView : ContentControl
             if (formatted is null)
             {
             var hasArabic = glyph.Text.EnumerateRunes().Any(rune => rune.Value is >= 0x0600 and <= 0x06ff);
-            var hasLatinQ = glyph.Rtl && glyph.Text.Contains('?');
+            var hasLatinQ = glyph.Text.Contains('?');
             if (hasArabic || hasLatinQ)
                 InputDebug.Log($"RENDER glyph={InputDebug.CodePoints(glyph.Text)} rtl={glyph.Rtl} font={(hasArabic || hasLatinQ ? "Tahoma" : "default")}");
             formatted = new FormattedText(glyph.Text, CultureInfo.CurrentCulture,
