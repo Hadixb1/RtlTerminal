@@ -810,7 +810,7 @@ public sealed class TerminalView : ContentControl
                 new Typeface(glyph.Text.EnumerateRunes().Any(rune => rune.Value >= 0x1f000)
                     ? new FontFamily("Segoe UI Emoji")
                     : glyph.Text.EnumerateRunes().Any(rune => rune.Value is >= 0x0600 and <= 0x06ff)
-                        ? new FontFamily("Segoe UI")
+                        ? new FontFamily("Tahoma")
                         : FontFamily, glyph.Style.Italic ? FontStyles.Italic : FontStyle,
                     glyph.Style.Bold ? FontWeights.Bold : FontWeight, FontStretch), FontSize,
                 BrushFor(Colors(glyph.Style).Foreground), VisualTreeHelper.GetDpi(this).PixelsPerDip);
