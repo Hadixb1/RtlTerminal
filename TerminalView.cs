@@ -857,7 +857,10 @@ public sealed class TerminalView : ContentControl
             var isArabicGlyph = hasArabic || hasLatinQ;
             // Italic ink can extend past its advance width (notably f and j).
             // Preserve that overhang; the surface still clips to the viewport.
-            var overhang = isArabicGlyph ? FontSize : glyph.Style.Italic || FontStyle != FontStyles.Normal ? FontSize / 2 : 0;
+            double overhang;
+            if (isArabicGlyph) overhang = FontSize;
+            else if (glyph.Style.Italic || FontStyle != FontStyles.Normal) overhang = FontSize / 2;
+            else overhang = 0;
             dc.PushClip(new RectangleGeometry(new Rect(glyph.X - overhang, y, glyph.Width + 2 * overhang, _lineHeight)));
             var scale = isArabicGlyph ? 1 : glyph.Rtl && formatted.WidthIncludingTrailingWhitespace > 0 ? glyph.Width / formatted.WidthIncludingTrailingWhitespace : 1;
             var origin = glyph.Rtl ? glyph.X + glyph.Width : glyph.X;
