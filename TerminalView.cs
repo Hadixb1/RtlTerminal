@@ -805,13 +805,17 @@ public sealed class TerminalView : ContentControl
             if (formatted is null && cacheable) _glyphCache.TryGetValue(glyphKey, out formatted);
             if (formatted is null)
             {
+            var hasArabic = glyph.Text.EnumerateRunes().Any(rune => rune.Value is >= 0x0600 and <= 0x06ff);
+            var hasLatinQ = glyph.Rtl && glyph.Text.Contains('?');
+            if (hasArabic || hasLatinQ)
+                InputDebug.Log($"RENDER glyph={InputDebug.CodePoints(glyph.Text)} rtl={glyph.Rtl} font={(hasArabic || hasLatinQ ? "Tahoma" : "default")}");
             formatted = new FormattedText(glyph.Text, CultureInfo.CurrentCulture,
                 glyph.Rtl ? FlowDirection.RightToLeft : FlowDirection.LeftToRight,
                 new Typeface(glyph.Text.EnumerateRunes().Any(rune => rune.Value >= 0x1f000)
                     ? new FontFamily("Segoe UI Emoji")
-                    : glyph.Text.EnumerateRunes().Any(rune => rune.Value is >= 0x0600 and <= 0x06ff)
+                    : hasArabic
                         ? new FontFamily("Tahoma")
-                        : glyph.Rtl && glyph.Text.Contains('?')
+                        : hasLatinQ
                             ? new FontFamily("Tahoma")
                             : FontFamily, glyph.Style.Italic ? FontStyles.Italic : FontStyle,
                     glyph.Style.Bold ? FontWeights.Bold : FontWeight, FontStretch), FontSize,
