@@ -808,15 +808,15 @@ public sealed class TerminalView : ContentControl
             var hasArabic = glyph.Text.EnumerateRunes().Any(rune => rune.Value is >= 0x0600 and <= 0x06ff);
             var hasLatinQ = glyph.Text.Contains('?');
             if (hasArabic || hasLatinQ)
-                InputDebug.Log($"RENDER glyph={InputDebug.CodePoints(glyph.Text)} rtl={glyph.Rtl} font={(hasArabic || hasLatinQ ? "Tahoma" : "default")}");
+                InputDebug.Log($"RENDER glyph={InputDebug.CodePoints(glyph.Text)} rtl={glyph.Rtl} font={(hasArabic || hasLatinQ ? "B Nazanin" : "default")}");
             formatted = new FormattedText(glyph.Text, CultureInfo.CurrentCulture,
                 glyph.Rtl ? FlowDirection.RightToLeft : FlowDirection.LeftToRight,
                 new Typeface(glyph.Text.EnumerateRunes().Any(rune => rune.Value >= 0x1f000)
                     ? new FontFamily("Segoe UI Emoji")
                     : hasArabic
-                        ? new FontFamily("Tahoma")
+                        ? new FontFamily("B Nazanin")
                         : hasLatinQ
-                            ? new FontFamily("Tahoma")
+                            ? new FontFamily("B Nazanin")
                             : FontFamily, glyph.Style.Italic ? FontStyles.Italic : FontStyle,
                     glyph.Style.Bold ? FontWeights.Bold : FontWeight, FontStretch), FontSize,
                 BrushFor(Colors(glyph.Style).Foreground), VisualTreeHelper.GetDpi(this).PixelsPerDip);
