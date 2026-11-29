@@ -273,15 +273,18 @@ private const int PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE = 0x00020016;
 
 
 
-    public static bool SupportsWin32InputMode { get; } =
-        Environment.OSVersion.Version.Build >= 22000;
-
     /// <summary>
     /// Writes keyboard input to the child.
-    /// <paramref name="translateQuestionMark"/> rewrites ASCII '?' and Persian '؟'
-    /// into win32-input-mode key records (Windows 11 only). Callers that are
-    /// replaying a paste must pass false: inside a bracketed paste those escape
-    /// sequences would become part of the pasted text.
+    /// <paramref name="translateQuestionMark"/> is kept for callers that replay
+    /// a paste (they pass false). A lone ASCII '?' or Persian '؟' keystroke is
+    /// NOT rewritten to win32-input-mode sequences: the ConPTY session never
+    /// enables Win32 input mode (CreatePseudoConsole flags=0; neither
+    /// RtlTerminal nor prompt_toolkit sets it), so conhost drops those
+    /// sequences and the key never reaches the child — the same flaw v1.0.42
+    /// removed from click-to-cursor. Instead the keystroke is injected as a
+    /// real KEY-DOWN + KEY-UP pair (see <see cref="TryWriteKeyChar"/>):
+    /// conhost delivers a pipe-written '?' on KEY-UP only, and
+    /// prompt_toolkit (a KEY-DOWN reader) silently drops it.
     /// </summary>
     public void Write(string text, bool translateQuestionMark = true)
     {
@@ -291,17 +294,14 @@ private const int PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE = 0x00020016;
             return;
         }
 
-        // ASCII '?' and Persian '؟' through the ConPTY pipe:
-        // On Windows 11 (Build >= 22000), ConPTY natively supports the standard win32-input-mode escape
-        // sequence (\x1b[Vk;Sc;Uc;Kd;Cs;Rc_) which delivers true KEY-DOWN records directly to the child's
-        // console input buffer (fixing prompt_toolkit/Hermes question mark drops).
-        // On Windows 10, ConPTY does NOT support win32-input-mode; sending \x1b[..._ there causes
-        // conhost to drop the sequence, so on Windows 10 we pass standard UTF-8 characters through.
-        if (translateQuestionMark &&
-            SupportsWin32InputMode &&
-            text.AsSpan().IndexOfAny('?', '\u061f') >= 0)
+        // A lone '?' / '؟' keystroke goes through the console input buffer
+        // as a real key event. If the attach fails, fall through to the
+        // plain UTF-8 pipe write below (best effort).
+        if (translateQuestionMark && text.Length == 1 &&
+            (text[0] == '?' || text[0] == '\u061f') &&
+            TryWriteKeyChar(text[0]))
         {
-            text = TranslateQuestionMarks(text);
+            return;
         }
 
         var bytes = Encoding.UTF8.GetBytes(text);
@@ -362,27 +362,121 @@ private const int PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE = 0x00020016;
 
 
 
-    private static string TranslateQuestionMarks(string text)
+    /// <summary>
+    /// Injects a lone '?' / '؟' keystroke as a real KEY-DOWN + KEY-UP pair
+    /// into the child's console input buffer. conhost delivers a pipe-written
+    /// '?' on KEY-UP only, and prompt_toolkit (a KEY-DOWN reader) drops it,
+    /// so the byte path cannot carry this key. Best-effort: returns false
+    /// when the console cannot be attached, and the caller falls back to the
+    /// plain UTF-8 pipe write.
+    /// </summary>
+    private bool TryWriteKeyChar(char character)
     {
-        const string ascii =
-            "\x1b[191;53;63;1;16;1_\x1b[191;53;63;0;16;1_";
-        const string persian =
-            "\x1b[191;53;1567;1;16;1_\x1b[191;53;1567;0;16;1_";
+        if (!EnterChildConsole())
+            return false;
 
-        var builder = new StringBuilder(text.Length + 32);
-        foreach (var character in text)
+        try
         {
-            // Every occurrence is rewritten, not just a lone keystroke, so
-            // pasting text that contains '?' keeps working in prompt_toolkit.
-            if (character == '?')
-                builder.Append(ascii);
-            else if (character == '\u061f')
-                builder.Append(persian);
-            else
-                builder.Append(character);
-        }
+            var hIn = GetStdHandle(-10); // STD_INPUT_HANDLE
+            if (hIn == IntPtr.Zero || hIn == new IntPtr(-1))
+            {
+                InputDebug.Log("WRITEKEYCHAR failed: no console input handle");
+                return false;
+            }
 
-        return builder.ToString();
+            // Resolve the virtual key through the keystroke's own layout;
+            // '?' falls back to 0xBF (VK_OEM_2) when VkKeyScan fails.
+            var vkScan = VkKeyScan(character);
+            ushort vk;
+            uint state = 0;
+            if (vkScan == -1)
+            {
+                vk = 0xBF;
+                state |= 0x0010; // SHIFT_PRESSED
+            }
+            else
+            {
+                vk = (ushort)(vkScan & 0xFF);
+                var shift = (byte)((vkScan >> 8) & 0xFF);
+                if ((shift & 1) != 0) state |= 0x0010; // SHIFT_PRESSED
+                if ((shift & 2) != 0) state |= 0x0008; // LEFT_CTRL_PRESSED
+                if ((shift & 4) != 0) state |= 0x0002; // LEFT_ALT_PRESSED
+            }
+
+            var scan = (ushort)MapVirtualKey(vk, 0); // MAPVK_VK_TO_VSC
+            var down = new INPUT_RECORD
+            {
+                EventType = 0x0001, // KEY_EVENT
+                KeyEvent = new KEY_EVENT_RECORD
+                {
+                    bKeyDown = true,
+                    wRepeatCount = 1,
+                    wVirtualKeyCode = vk,
+                    wVirtualScanCode = scan,
+                    UnicodeChar = character,
+                    dwControlKeyState = state,
+                },
+            };
+            var up = new INPUT_RECORD
+            {
+                EventType = 0x0001, // KEY_EVENT
+                KeyEvent = new KEY_EVENT_RECORD
+                {
+                    bKeyDown = false,
+                    wRepeatCount = 1,
+                    wVirtualKeyCode = vk,
+                    wVirtualScanCode = scan,
+                    UnicodeChar = character,
+                    dwControlKeyState = state,
+                },
+            };
+
+            var records = new[] { down, up };
+            var ok = WriteConsoleInput(hIn, records, (uint)records.Length, out var written);
+            if (!ok || written != records.Length)
+            {
+                InputDebug.Log($"WRITEKEYCHAR failed: ok={ok} written={written} gle={Marshal.GetLastWin32Error()}");
+                return false;
+            }
+
+            InputDebug.Log($"WRITEKEYCHAR ok {InputDebug.CodePoints(character.ToString())}");
+            return true;
+        }
+        finally
+        {
+            FreeConsole();
+        }
+    }
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool WriteConsoleInput(
+        IntPtr hConsoleInput, INPUT_RECORD[] lpBuffer, uint nLength, out uint lpNumberOfEventsWritten);
+
+    [DllImport("kernel32.dll")]
+    private static extern IntPtr GetStdHandle(int nStdHandle);
+
+    [DllImport("user32.dll")]
+    private static extern short VkKeyScan(char ch);
+
+    [DllImport("user32.dll")]
+    private static extern uint MapVirtualKey(uint uCode, uint uMapType);
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct KEY_EVENT_RECORD
+    {
+        public bool bKeyDown;
+        public ushort wRepeatCount;
+        public ushort wVirtualKeyCode;
+        public ushort wVirtualScanCode;
+        public char UnicodeChar;
+        public uint dwControlKeyState;
+    }
+
+    [StructLayout(LayoutKind.Explicit)]
+    private struct INPUT_RECORD
+    {
+        [FieldOffset(0)] public ushort EventType;
+        [FieldOffset(4)] public KEY_EVENT_RECORD KeyEvent;
     }
 
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
