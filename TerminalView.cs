@@ -850,11 +850,16 @@ public sealed class TerminalView : ContentControl
             }
             }
             glyph.Formatted = formatted;
+            // Proportional Arabic fallback glyphs (B Nazanin) must not be
+            // squeezed into a monospace cell: clipping or scaling them to
+            // cell width distorts the shape (the Persian '؟' came out as a
+            // triangle). Let them render at natural size.
+            var isArabicGlyph = hasArabic || hasLatinQ;
             // Italic ink can extend past its advance width (notably f and j).
             // Preserve that overhang; the surface still clips to the viewport.
-            var overhang = glyph.Style.Italic || FontStyle != FontStyles.Normal ? FontSize / 2 : 0;
+            var overhang = isArabicGlyph ? FontSize : glyph.Style.Italic || FontStyle != FontStyles.Normal ? FontSize / 2 : 0;
             dc.PushClip(new RectangleGeometry(new Rect(glyph.X - overhang, y, glyph.Width + 2 * overhang, _lineHeight)));
-            var scale = glyph.Rtl && formatted.WidthIncludingTrailingWhitespace > 0 ? glyph.Width / formatted.WidthIncludingTrailingWhitespace : 1;
+            var scale = isArabicGlyph ? 1 : glyph.Rtl && formatted.WidthIncludingTrailingWhitespace > 0 ? glyph.Width / formatted.WidthIncludingTrailingWhitespace : 1;
             var origin = glyph.Rtl ? glyph.X + glyph.Width : glyph.X;
             if (glyph.Rtl && !string.IsNullOrWhiteSpace(glyph.Text))
             {
