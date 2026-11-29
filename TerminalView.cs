@@ -805,19 +805,10 @@ public sealed class TerminalView : ContentControl
             if (formatted is null && cacheable) _glyphCache.TryGetValue(glyphKey, out formatted);
             if (formatted is null)
             {
-            var hasArabic = glyph.Text.EnumerateRunes().Any(rune => rune.Value is >= 0x0600 and <= 0x06ff);
-            var hasLatinQ = glyph.Text.Contains('?');
-            if (true)
-                InputDebug.Log($"RENDER glyph={InputDebug.CodePoints(glyph.Text)} rtl={glyph.Rtl} font={(hasArabic || hasLatinQ ? "B Nazanin" : "default")}");
             formatted = new FormattedText(glyph.Text, CultureInfo.CurrentCulture,
                 glyph.Rtl ? FlowDirection.RightToLeft : FlowDirection.LeftToRight,
                 new Typeface(glyph.Text.EnumerateRunes().Any(rune => rune.Value >= 0x1f000)
-                    ? new FontFamily("Segoe UI Emoji")
-                    : hasArabic
-                        ? new FontFamily("B Nazanin")
-                        : hasLatinQ
-                            ? new FontFamily("B Nazanin")
-                            : FontFamily, glyph.Style.Italic ? FontStyles.Italic : FontStyle,
+                    ? new FontFamily("Segoe UI Emoji") : FontFamily, glyph.Style.Italic ? FontStyles.Italic : FontStyle,
                     glyph.Style.Bold ? FontWeights.Bold : FontWeight, FontStretch), FontSize,
                 BrushFor(Colors(glyph.Style).Foreground), VisualTreeHelper.GetDpi(this).PixelsPerDip);
             for (var index = 0; index < glyph.Text.Length;)

@@ -64,17 +64,7 @@ private const int PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE = 0x00020016;
 
 
 
-    [DllImport("kernel32.dll", SetLastError = true)]
-    private static extern bool SetConsoleCP(uint wCodePageID);
 
-    [DllImport("kernel32.dll", SetLastError = true)]
-    private static extern bool SetConsoleOutputCP(uint wCodePageID);
-
-    [DllImport("kernel32.dll")]
-    private static extern uint GetConsoleCP();
-
-    [DllImport("kernel32.dll")]
-    private static extern uint GetConsoleOutputCP();
 
     public ConPtySession(short columns, short rows)
 
@@ -218,34 +208,7 @@ private const int PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE = 0x00020016;
 
             throw new Win32Exception(Marshal.GetLastWin32Error());
 
-        // Force this pseudoconsole's conhost to UTF-8 (input AND output).
-        // The ConPTY conhost starts at CP 437; MSYS/bash translates console input
-        // to bytes using that code page, so anything non-ASCII (Persian ? U+061F
-        // and all Persian letters) arrived at programs under bash as '?' (measured:
-        // U+061F -> 0x3F under CP 437, intact D8 9F under CP 65001). Setting it here,
-        // once per session right after the child exists, fixes the whole chain
-        // (typing AND paste of Persian text in Hermes/bash) at the source.
-        // Best-effort: a failure here must never break the session.
-        try
-        {
-            if (EnterChildConsole())
-            {
-                var cpBefore = GetConsoleCP();
-                var outBefore = GetConsoleOutputCP();
-                var cpOk = SetConsoleCP(65001);
-                var outOk = SetConsoleOutputCP(65001);
-                InputDebug.Log($"CONPTY-CP in={cpBefore}->65001({cpOk}) out={outBefore}->65001({outOk})");
-                FreeConsole();
-            }
-            else
-            {
-                InputDebug.Log("CONPTY-CP skipped: AttachConsole failed");
-            }
-        }
-        catch (Exception ex)
-        {
-            InputDebug.Log($"CONPTY-CP exception: {ex.Message}");
-        }
+
 
         // Start draining input only after the child exists: the writer thread
         // blocks on the channel, so it costs nothing until the first keystroke.
@@ -275,32 +238,12 @@ private const int PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE = 0x00020016;
 
     /// <summary>
     /// Writes keyboard input to the child.
-    /// <paramref name="translateQuestionMark"/> is kept for callers that replay
-    /// a paste (they pass false). A lone ASCII '?' or Persian '؟' keystroke is
-    /// NOT rewritten to win32-input-mode sequences: the ConPTY session never
-    /// enables Win32 input mode (CreatePseudoConsole flags=0; neither
-    /// RtlTerminal nor prompt_toolkit sets it), so conhost drops those
-    /// sequences and the key never reaches the child — the same flaw v1.0.42
-    /// removed from click-to-cursor. Instead the keystroke is injected as a
-    /// real KEY-DOWN + KEY-UP pair (see <see cref="TryWriteKeyChar"/>):
-    /// conhost delivers a pipe-written '?' on KEY-UP only, and
-    /// prompt_toolkit (a KEY-DOWN reader) silently drops it.
     /// </summary>
     public void Write(string text, bool translateQuestionMark = true)
     {
         if (_disposed)
         {
             InputDebug.Log($"WRITE DROPPED (disposed) {InputDebug.CodePoints(text)}");
-            return;
-        }
-
-        // A lone '?' / '؟' keystroke goes through the console input buffer
-        // as a real key event. If the attach fails, fall through to the
-        // plain UTF-8 pipe write below (best effort).
-        if (translateQuestionMark && text.Length == 1 &&
-            (text[0] == '?' || text[0] == '\u061f') &&
-            TryWriteKeyChar(text[0]))
-        {
             return;
         }
 
@@ -362,152 +305,7 @@ private const int PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE = 0x00020016;
 
 
 
-    /// <summary>
-    /// Injects a lone '?' / '؟' keystroke as a real KEY-DOWN + KEY-UP pair
-    /// into the child's console input buffer. conhost delivers a pipe-written
-    /// '?' on KEY-UP only, and prompt_toolkit (a KEY-DOWN reader) drops it,
-    /// so the byte path cannot carry this key. Best-effort: returns false
-    /// when the console cannot be attached, and the caller falls back to the
-    /// plain UTF-8 pipe write.
-    /// </summary>
-    private bool TryWriteKeyChar(char character)
-    {
-        if (!EnterChildConsole())
-        {
-            InputDebug.Log($"WRITEKEYCHAR attach failed {InputDebug.CodePoints(character.ToString())}");
-            return false;
-        }
 
-        try
-        {
-            var hIn = GetStdHandle(-10); // STD_INPUT_HANDLE
-            if (hIn == IntPtr.Zero || hIn == new IntPtr(-1))
-            {
-                InputDebug.Log("WRITEKEYCHAR failed: no console input handle");
-                return false;
-            }
-
-            // Resolve the virtual key through the keystroke's own layout.
-            // When VkKeyScan fails (the Persian '؟' has no key in the
-            // current layout), do NOT fall back to 0xBF (VK_OEM_2): conhost
-            // re-derives the character from VK+layout, and with an English
-            // layout that yields the Latin '?' instead of the Persian '؟'.
-            // Use VK_PACKET (0xE7) instead, which tells conhost to take the
-            // character from UnicodeChar verbatim, with no VK translation.
-            var vkScan = VkKeyScan(character);
-            ushort vk;
-            ushort scan;
-            uint state = 0;
-            if (vkScan == -1)
-            {
-                vk = 0xE7; // VK_PACKET: UnicodeChar is used verbatim
-                scan = 0;
-            }
-            else
-            {
-                vk = (ushort)(vkScan & 0xFF);
-                var shift = (byte)((vkScan >> 8) & 0xFF);
-                if ((shift & 1) != 0) state |= 0x0010; // SHIFT_PRESSED
-                if ((shift & 2) != 0) state |= 0x0008; // LEFT_CTRL_PRESSED
-                if ((shift & 4) != 0) state |= 0x0002; // LEFT_ALT_PRESSED
-                scan = (ushort)MapVirtualKey(vk, 0); // MAPVK_VK_TO_VSC
-            }
-            var down = new INPUT_RECORD
-            {
-                EventType = 0x0001, // KEY_EVENT
-                KeyEvent = new KEY_EVENT_RECORD
-                {
-                    bKeyDown = true,
-                    wRepeatCount = 1,
-                    wVirtualKeyCode = vk,
-                    wVirtualScanCode = scan,
-                    UnicodeChar = character,
-                    dwControlKeyState = state,
-                },
-            };
-            var up = new INPUT_RECORD
-            {
-                EventType = 0x0001, // KEY_EVENT
-                KeyEvent = new KEY_EVENT_RECORD
-                {
-                    bKeyDown = false,
-                    wRepeatCount = 1,
-                    wVirtualKeyCode = vk,
-                    wVirtualScanCode = scan,
-                    UnicodeChar = character,
-                    dwControlKeyState = state,
-                },
-            };
-
-            var records = new[] { down, up };
-            var ok = WriteConsoleInput(hIn, records, (uint)records.Length, out var written);
-            if (!ok || written != records.Length)
-            {
-                InputDebug.Log($"WRITEKEYCHAR failed: ok={ok} written={written} gle={Marshal.GetLastWin32Error()}");
-                return false;
-            }
-
-            InputDebug.Log($"WRITEKEYCHAR ok {InputDebug.CodePoints(character.ToString())}");
-            return true;
-        }
-        finally
-        {
-            FreeConsole();
-        }
-    }
-
-    [DllImport("kernel32.dll", SetLastError = true)]
-    private static extern bool WriteConsoleInput(
-        IntPtr hConsoleInput, INPUT_RECORD[] lpBuffer, uint nLength, out uint lpNumberOfEventsWritten);
-
-    [DllImport("kernel32.dll")]
-    private static extern IntPtr GetStdHandle(int nStdHandle);
-
-    [DllImport("user32.dll")]
-    private static extern short VkKeyScan(char ch);
-
-    [DllImport("user32.dll")]
-    private static extern uint MapVirtualKey(uint uCode, uint uMapType);
-
-    [StructLayout(LayoutKind.Sequential)]
-    private struct KEY_EVENT_RECORD
-    {
-        public bool bKeyDown;
-        public ushort wRepeatCount;
-        public ushort wVirtualKeyCode;
-        public ushort wVirtualScanCode;
-        public char UnicodeChar;
-        public uint dwControlKeyState;
-    }
-
-    [StructLayout(LayoutKind.Explicit)]
-    private struct INPUT_RECORD
-    {
-        [FieldOffset(0)] public ushort EventType;
-        [FieldOffset(4)] public KEY_EVENT_RECORD KeyEvent;
-    }
-
-    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
-    private static extern bool AttachConsole(int dwProcessId);
-
-    [DllImport("kernel32.dll", SetLastError = true)]
-    private static extern bool FreeConsole();
-
-    /// <summary>
-    /// Attach this process to the child's console so console code page calls
-    /// target it. AttachConsole is per-process; Rtl Terminal is a GUI process
-    /// whose statically linked conhost never owns a console, so this succeeds on
-    /// this path (measured).
-    /// </summary>
-    private bool EnterChildConsole()
-    {
-        FreeConsole();
-        if (AttachConsole(_processInfo.dwProcessId))
-            return true;
-
-        InputDebug.Log($"EnterChildConsole AttachConsole failed gle={Marshal.GetLastWin32Error()}");
-        return false;
-    }
 
     public void Resize(short columns, short rows)
 
