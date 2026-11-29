@@ -854,7 +854,7 @@ public sealed class TerminalView : ContentControl
             // squeezed into a monospace cell: clipping or scaling them to
             // cell width distorts the shape (the Persian '؟' came out as a
             // triangle). Let them render at natural size.
-            var isArabicGlyph = hasArabic || hasLatinQ;
+            var isArabicGlyph = glyph.Text.EnumerateRunes().Any(rune => rune.Value is >= 0x0600 and <= 0x06ff) || glyph.Text.Contains('?');
             // Italic ink can extend past its advance width (notably f and j).
             // Preserve that overhang; the surface still clips to the viewport.
             double overhang;
