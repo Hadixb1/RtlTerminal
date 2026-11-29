@@ -558,7 +558,7 @@
                      Foreground="#f0f6fc"
                      BorderThickness="0"
                      Padding="10"
-                     FontFamily="Cascadia Mono, Consolas"
+                     FontFamily="Cascadia Mono, Consolas, Segoe UI"
                      FontSize="14"
                      Cursor="IBeam"
                      FlowDirection="LeftToRight"

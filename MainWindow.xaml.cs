@@ -2403,7 +2403,16 @@ _activeTab.RenderedSmartRtlEnabled = _renderedSmartRtlEnabled;
 
     private void ApplyFontSettings(TerminalFontSettings settings)
     {
-        TerminalTextBox.FontFamily = new FontFamily(settings.Family);
+        // Cascadia Mono / Consolas have no Arabic glyphs, so a Persian
+        // question mark (U+061F) fell back to whatever Windows picked and
+        // rendered angular, like «, instead of the smooth «؟». Segoe UI is
+        // installed on every Windows 10/11 and carries proper Arabic, so it
+        // is always appended as the last fallback for characters the chosen
+        // font does not cover.
+        var family = settings.Family;
+        if (!family.Contains("Segoe UI", StringComparison.OrdinalIgnoreCase))
+            family += ", Segoe UI";
+        TerminalTextBox.FontFamily = new FontFamily(family);
         TerminalTextBox.FontSize = settings.Size;
         TerminalTextBox.FontWeight = settings.Bold
             ? FontWeights.Bold
