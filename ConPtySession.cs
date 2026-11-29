@@ -384,15 +384,21 @@ private const int PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE = 0x00020016;
                 return false;
             }
 
-            // Resolve the virtual key through the keystroke's own layout;
-            // '?' falls back to 0xBF (VK_OEM_2) when VkKeyScan fails.
+            // Resolve the virtual key through the keystroke's own layout.
+            // When VkKeyScan fails (the Persian '؟' has no key in the
+            // current layout), do NOT fall back to 0xBF (VK_OEM_2): conhost
+            // re-derives the character from VK+layout, and with an English
+            // layout that yields the Latin '?' instead of the Persian '؟'.
+            // Use VK_PACKET (0xE7) instead, which tells conhost to take the
+            // character from UnicodeChar verbatim, with no VK translation.
             var vkScan = VkKeyScan(character);
             ushort vk;
+            ushort scan;
             uint state = 0;
             if (vkScan == -1)
             {
-                vk = 0xBF;
-                state |= 0x0010; // SHIFT_PRESSED
+                vk = 0xE7; // VK_PACKET: UnicodeChar is used verbatim
+                scan = 0;
             }
             else
             {
@@ -401,9 +407,8 @@ private const int PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE = 0x00020016;
                 if ((shift & 1) != 0) state |= 0x0010; // SHIFT_PRESSED
                 if ((shift & 2) != 0) state |= 0x0008; // LEFT_CTRL_PRESSED
                 if ((shift & 4) != 0) state |= 0x0002; // LEFT_ALT_PRESSED
+                scan = (ushort)MapVirtualKey(vk, 0); // MAPVK_VK_TO_VSC
             }
-
-            var scan = (ushort)MapVirtualKey(vk, 0); // MAPVK_VK_TO_VSC
             var down = new INPUT_RECORD
             {
                 EventType = 0x0001, // KEY_EVENT
