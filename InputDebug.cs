@@ -18,8 +18,7 @@ public static class InputDebug
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
         "RtlTerminal", "input_debug.log");
 
-    private static readonly bool Enabled =
-        Environment.GetEnvironmentVariable("RTLTERMINAL_DEBUG") == "1";
+    private static readonly bool Enabled = true;
 
     public static void Log(string message)
     {
