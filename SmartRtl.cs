@@ -239,18 +239,11 @@ internal static class SmartRtl
 
     private static bool IsStrongRtlLetter(Rune rune)
     {
-        var category = Rune.GetUnicodeCategory(rune);
-
-        if (category is not (
-                UnicodeCategory.UppercaseLetter or
-                UnicodeCategory.LowercaseLetter or
-                UnicodeCategory.TitlecaseLetter or
-                UnicodeCategory.ModifierLetter or
-                UnicodeCategory.OtherLetter))
-        {
-            return false;
-        }
-
+        // U+061F (the Persian/Arabic question mark) is OtherPunctuation,
+        // not a letter, so the old category check missed it: a line holding
+        // only "؟" was treated as LTR and the mark rendered mirrored, as the
+        // Latin "?". U+061F has bidi class AL, so it is strong RTL. Any rune
+        // in the RTL script ranges counts, whatever its category.
         var value = rune.Value;
         return value is >= 0x0590 and <= 0x08ff
             or >= 0xfb1d and <= 0xfdff

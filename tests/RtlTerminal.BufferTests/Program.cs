@@ -11,6 +11,7 @@ var tests = new (string Name, Action Run)[]
     ("modern TUI modes are tracked", ModernTuiModesAreTracked),
     ("emoji grapheme clusters keep terminal width", EmojiClustersKeepWidth),
     ("Persian text remains detectable for Smart RTL", PersianTextRemainsSmartRtl),
+    ("Persian question mark counts as strong RTL", PersianQuestionMarkIsStrongRtl),
     ("carriage return is immediate across reads", CarriageReturnIsImmediate),
     ("style changes preserve pending autowrap", StylePreservesWrap),
     ("status redraw clears old characters across reads", StatusRedraw),
@@ -193,6 +194,21 @@ static void PersianTextRemainsSmartRtl()
     Assert(spans.Any(span => span.IsRightToLeft) &&
         spans.Any(span => !span.IsRightToLeft),
         "mixed Persian/Latin direction spans were not preserved");
+}
+
+static void PersianQuestionMarkIsStrongRtl()
+{
+    // U+061F is OtherPunctuation, not a letter, but it has bidi class AL:
+    // a line holding only "؟" must count as RTL, or the mark renders
+    // mirrored as the Latin "?".
+    var buffer = new TerminalBuffer(40, 5);
+    var snapshot = buffer.Process("> ؟؟؟");
+    var line = snapshot.Lines[0];
+    Assert(SmartRtl.IsRightToLeft(line), "a line of only Persian question marks was not detected as RTL");
+    var text = string.Concat(line.Runs.Select(run => run.Text));
+    var spans = SmartRtl.GetDirectionalSpans(text, false);
+    Assert(spans.Any(span => span.IsRightToLeft && span.Length >= 3),
+        "Persian question marks were not given a right-to-left span");
 }
 
 static void CarriageReturnIsImmediate()
