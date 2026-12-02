@@ -66,9 +66,14 @@ private const int PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE = 0x00020016;
 
 
 
-    private const uint PSEUDOCONSOLE_WIN32_INPUT_MODE = 0x02;
-    public static bool SupportsWin32InputMode { get; } =
-        Environment.OSVersion.Version.Build >= 22000;
+    private readonly bool _useConptyDll;
+
+    /// <summary>
+    /// True when the active pseudoconsole backend parses Win32-input-mode CSI
+    /// sequences (modern OpenConsole via conpty.dll on Win10/11, or inbox
+    /// conhost on Win11+).
+    /// </summary>
+    public bool SupportsWin32InputMode { get; }
 
     public ConPtySession(short columns, short rows)
 
@@ -88,17 +93,33 @@ private const int PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE = 0x00020016;
 
 
 
-        uint flags = 0;
-        if (SupportsWin32InputMode)
+        var size = new COORD(columns, rows);
+        int hr;
+        try
         {
-            flags |= PSEUDOCONSOLE_WIN32_INPUT_MODE;
+            hr = ConptyCreatePseudoConsole(size, inputReadSide, outputWriteSide, 0, out _pseudoConsole);
+            if (hr == 0 && _pseudoConsole != IntPtr.Zero)
+            {
+                _useConptyDll = true;
+            }
+            else
+            {
+                hr = CreatePseudoConsole(size, inputReadSide, outputWriteSide, 0, out _pseudoConsole);
+            }
+        }
+        catch (Exception ex) when (ex is DllNotFoundException or EntryPointNotFoundException)
+        {
+            hr = CreatePseudoConsole(size, inputReadSide, outputWriteSide, 0, out _pseudoConsole);
         }
 
-        var hr = CreatePseudoConsole(new COORD(columns, rows), inputReadSide, outputWriteSide, flags, out _pseudoConsole);
-        if (hr != 0 && flags != 0)
-        {
-            hr = CreatePseudoConsole(new COORD(columns, rows), inputReadSide, outputWriteSide, 0, out _pseudoConsole);
-        }
+        SupportsWin32InputMode =
+            (_useConptyDll && HasBundledOpenConsole()) ||
+            Environment.OSVersion.Version.Build >= 22000;
+
+        InputDebug.Log(
+            $"ConPTY backend={(_useConptyDll ? "conpty.dll" : "kernel32.dll")} " +
+            $"openConsole={HasBundledOpenConsole()} win32Input={SupportsWin32InputMode} " +
+            $"osBuild={Environment.OSVersion.Version.Build}");
 
 
 
@@ -337,13 +358,26 @@ private const int PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE = 0x00020016;
 
 
 
+    private static bool HasBundledOpenConsole()
+    {
+        var baseDir = AppContext.BaseDirectory;
+        return File.Exists(Path.Combine(baseDir, "OpenConsole.exe")) ||
+               File.Exists(Path.Combine(baseDir, "x64", "OpenConsole.exe")) ||
+               File.Exists(Path.Combine(baseDir, "arm64", "OpenConsole.exe"));
+    }
+
     public void Resize(short columns, short rows)
 
     {
 
         if (_pseudoConsole != IntPtr.Zero)
-
-            ResizePseudoConsole(_pseudoConsole, new COORD(columns, rows));
+        {
+            var size = new COORD(columns, rows);
+            if (_useConptyDll)
+                ConptyResizePseudoConsole(_pseudoConsole, size);
+            else
+                ResizePseudoConsole(_pseudoConsole, size);
+        }
 
     }
 
@@ -376,7 +410,10 @@ private const int PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE = 0x00020016;
         // child exists yet.
         if (_pseudoConsole != IntPtr.Zero)
         {
-            ClosePseudoConsole(_pseudoConsole);
+            if (_useConptyDll)
+                ConptyClosePseudoConsole(_pseudoConsole);
+            else
+                ClosePseudoConsole(_pseudoConsole);
             _pseudoConsole = IntPtr.Zero;
         }
 
@@ -449,6 +486,24 @@ private const int PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE = 0x00020016;
     [DllImport("kernel32.dll", SetLastError = true)]
 
     private static extern void ClosePseudoConsole(IntPtr hPC);
+
+
+
+    [DllImport("conpty.dll", SetLastError = true)]
+
+    private static extern int ConptyCreatePseudoConsole(COORD size, IntPtr hInput, IntPtr hOutput, uint dwFlags, out IntPtr phPC);
+
+
+
+    [DllImport("conpty.dll", SetLastError = true)]
+
+    private static extern int ConptyResizePseudoConsole(IntPtr hPC, COORD size);
+
+
+
+    [DllImport("conpty.dll", SetLastError = true)]
+
+    private static extern void ConptyClosePseudoConsole(IntPtr hPC);
 
 
 

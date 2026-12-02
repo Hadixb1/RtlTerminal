@@ -22,7 +22,9 @@
 
     <Description>RTL-enabled terminal for Persian language users.</Description>
 
-    <Version>1.0.59</Version>
+    <Version>1.0.60</Version>
+
+    <ConptyRequiresx64Host>true</ConptyRequiresx64Host>
 
     <Nullable>enable</Nullable>
 
@@ -37,6 +39,7 @@
   <ItemGroup>
     <Resource Include="RtlTerminal.ico" />
     <Compile Remove="tests\**\*.cs" />
+    <PackageReference Include="Microsoft.Windows.Console.ConPTY" Version="1.25.261109001" />
   </ItemGroup>
 
 
